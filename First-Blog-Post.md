@@ -1,9 +1,3 @@
----
-layout: post
-title: Ruby wrappers for the XND project
-date: 2019-09-08 18:12 +0900
----
-
 # Introduction
 
 Lack of stable and reliable scientific computing software has been a persistent problem
@@ -14,42 +8,50 @@ array computation library that can act as a fast and simple way of storing in-me
 and interfacing it with various fast and battle-tested libraries like LAPACK and BLAS.
 
 Various projects have attempted to make such libraries in the past (and some are stil thriving
-and maintained). Some of the notable ones are [numo](), [nmatrix](), and more recently, [numruby]().
+and maintained). Some of the notable ones are [numo](https://github.com/ruby-numo), [nmatrix](https://github.com/SciRuby/nmatrix), and more recently, [numruby](https://github.com/SciRuby/numruby).
 These projects attempt to provide a simple Ruby-like API for creating and manipulating arrays
 of various types. All of them are able to easily interface with libraries like ATLAS, FFTW
 and LAPACK.
 
 However, all of the above projects fall short in two major aspects:
 * Lack of extensibility to adapt to modern use cases (read Machine Learning).
-* Lack of support and leadership from a strong base of well-funded engineers.
+* Lack of support from a strong base of well-funded engineers.
 
-The first problem is mainly due to ...
+The first problem is mainly due to the fact that they do not support very robust type systems.
+They enforce the same type for the entire array that they allocate. Modern use cases like
+Machine Learning require much more robust data types, as has been demonstrated by the tensor
+implementations of various frameworks like Tensorflow and PyTorch.
 
 The second problem is due to the fact that all of the aforementioned projects are community
 efforts that are maintained part-time by developers simply out of a sense of purpose and
 passion. Sustaining such complex projects for extended periods of time without expectation
 of any support is simply unfeasible even for the most driven engineers.
 
-This is where the XND project comes in. The [XND project]() is a project started by former
-numpy developers attempting to craft an extensible and fast array library to overcome
-the limitations of numpy and serve as a modern replacement for ...
+This is where the XND project comes in. The [XND project](https://xnd.io/) is a project for
+building a common library that is able to meet the needs of the various data analysis and
+machine learning frameworks that have had to build their own array objects. It is built with
+the premise of extending arrays with new types and various device types (CPUs, GPUs etc.) without
+loss of performance and ease of use.
 
 The XND project as a whole is a product of three C libraries : ndtypes, xnd and gumath. They
 have been made such that they can work as standalone C libraries that can be interfaced
-with any language binding (currently supporting Ruby and Python).
+with any language binding (currently supporting Ruby and Python). Ndtypes is used for defining
+the shape of data within memory, XND is a data container that holds that data and gumath provides
+a multiple dispatch mechanism for performing computations on data held in XND containers. We will
+elaborate on each of these in the post below.
 
 The XND project presents the perfect answer to Ruby's lack of a mature array computation ecosystem. 
 It is highly extensible, allows defining data types in almost any combination with a simple and
-intuitive interface, and is backed by well-funded experts who have vast experience in
-this domain for the Python scientific stack.
+intuitive interface, is built with performance in mind and is backed by well-funded experts who
+have vast experience in this domain for the Python scientific computing stack.
 
-The biggest backer of XND as of now is Quansight, and I as a part-time engineer  am responsibile 
+The biggest backer of XND as of now is Quansight, and I as a part-time engineer am responsibile 
 for maintaining the Ruby wrapper for XND. This post is a rather long and detailed introduction 
 to the XND ruby wrapper including various use cases and benchmarks. There will also be some
 details on the implementation of the wrapper and how it differs from the python wrapper (which
 existed before the Ruby wrapper). Read on for further details.
 
-All the source code can be found in the [xnd-ruby]() repo.
+All the source code can be found in the [xnd-ruby](https://github.com/xnd-project/xnd-ruby) repo.
 
 # Ndtypes
 
@@ -78,13 +80,20 @@ t = NDT.new "{x: 25 * float32, y: {a: 25 * float64, 25 * float64}}"
 
 ### Concrete Vs. Abstract Types
 
+Ndtypes distinguishes types depending on whether they are abstract or concrete. Abstract types
+can have symbolic values like dimension or type variables and are used for type checking. Concrete 
+types additionally have full memory layout information like alignment and data size.
+
+Some operations can be only performed on abstract types.
 
 ### Typedefs
 
 One can also define typedefs using the `NDT#typedef` function and then use them in place of
 the original type. Here's an example of using typedefs to define a graph type:
 ``` ruby
-
+NDT.typedef "node", "int32"
+NDT.typedef "cost", "int32"
+NDT.typedef "graph", "var * var * (node, cost)"
 ```
 
 ### Usage via The C API
@@ -96,7 +105,22 @@ C API in any of your libraries.
 
 ## Implementation
 
+The Ruby wrapper is a wrapper over the libndtypes library. The `NDT` Ruby object is a wrapper
+over a C struct of type `NdtObject` that has the following definition:
+``` c
+typedef struct NdtObject {
+  const ndt_t *ndt;                   /* type */
+} NdtObject;
+```
+This simple struct stores a pointer to a struct of type `const ndt_t *` that is provided
+by libndtypes for representing an ndtype. The `const ndt_t` structs are allocated by
+various libndtypes functions like `ndt_from_string()` or `ndt_alloc()`.
 
+Internally libndtypes uses a reference counting mechanism for keeping track of `ndt_t` allocations
+that need to be destroyed. The reference count can be incremented using `ndt_incref()` or
+decremented using `ndt_decref()`. Once the refcount reaches the `0` the object is automatically
+destroyed by libndtypes. Of course, `ndt_t` structs allocated via calls to functions like
+`ndt_alloc()` already come with a refcount of 1.
 
 # Xnd
 
@@ -245,7 +269,6 @@ because we only want to save the object in some kind of a global store so that R
 aware of its presence (in case of NDT we use `true` for the value). XND uses three different
 GC guards for various internal objects, which can be found in the [gc_guard.h](https://github.com/xnd-project/xnd-ruby/blob/master/xnd/ext/ruby_xnd/gc_guard.h) file.
 
-
 # Gumath
 
 While ndtypes and xnd allow us to define types and memory storage, gumath allows us to actually
@@ -255,10 +278,7 @@ call them using a high level interface that uses multiple dispatch for calling t
 on the appropriate type. The Ruby interface is a wrapper over the `libgumath` C library.
 
 Some functions (known as kernels) come bundled with libgumath and others can be written fairly
-easily.
-
-Similar to the xnd and ndtypes wrappers, the gumath Ruby wrapper can be installed with a call to
-`gem install gumath --pre`.
+easily. Similar to the xnd and ndtypes wrappers, the gumath Ruby wrapper can be installed with a call to `gem install gumath --pre`.
 
 ## Usage
 
